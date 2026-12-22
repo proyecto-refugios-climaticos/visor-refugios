@@ -1,0 +1,85 @@
+
+/* CONTADOR DE CARACTERES */
+
+.contador-observaciones {
+    margin: 4px 0 12px;
+    text-align: right;
+    color: #64748b;
+    font-size: 0.78rem;
+}
+
+.contador-observaciones.limite-alcanzado {
+    color: #b45309;
+    font-weight: 600;
+}
+
+
+/* PROTECCIÓN DE DATOS */
+
+.aviso-privacidad-encuesta {
+    background: #f3f6f9;
+    color: #334155;
+    border-left: 3px solid #003366;
+    border-radius: 6px;
+    padding: 12px;
+    margin: 15px 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.aviso-privacidad-encuesta p {
+    margin: 8px 0;
+}
+
+.aviso-privacidad-encuesta a {
+    color: #003366;
+    text-decoration: underline;
+}
+
+.confirmacion-privacidad {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.confirmacion-privacidad input {
+    flex-shrink: 0;
+    margin-top: 4px;
+}
+
+
+/* RECAPTCHA */
+
+.captcha-encuesta {
+    display: flex;
+    justify-content: center;
+    max-width: 100%;
+    margin: 15px auto;
+    overflow-x: auto;
+}
+
+
+/* ENVÍO EN CURSO */
+
+#btn-enviar-encuesta:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+
+/* ADAPTACIÓN A MÓVILES */
+
+@media (max-width: 480px) {
+
+    .aviso-privacidad-encuesta {
+        font-size: 0.8rem;
+        padding: 10px;
+    }
+
+    #btn-enviar-encuesta {
+        min-height: 44px;
+        width: 100%;
+    }
+
+}
