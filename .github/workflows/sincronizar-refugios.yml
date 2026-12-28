@@ -49,10 +49,28 @@ jobs:
       artefacto_id: ${{ steps.paquete_pages.outputs.artifact_id }}
 
     steps:
-      - name: Obtener la versión actual del repositorio
+      - name: Obtener la última versión disponible de main
         uses: actions/checkout@v6
         with:
+          ref: main
           fetch-depth: 0
+      
+      - name: Comprobar versión inicial del repositorio
+        shell: bash
+        run: |
+          echo "Comprobando versión del repositorio"
+
+          echo "Commit que solicitó el workflow:"
+          echo "$GITHUB_SHA"
+
+          echo "Commit utilizado para la sincronización:"
+          git rev-parse HEAD
+
+          echo "Última modificación:"
+          git log -1 --oneline
+
+          echo "Estado del repositorio:"
+          git status --short
 
       - name: Comprobar integridad de los archivos públicos
         run: python3 herramientas/comprobar_entrega.py
@@ -60,31 +78,164 @@ jobs:
       - name: Ejecutar pruebas antes de publicar
         run: python3 -m unittest discover -s herramientas/sincronizacion/pruebas -p 'test_*.py' -v
 
-      - name: Incorporar registros aprobados y verificar municipios
-        if: github.event_name != 'push'
+      - name: Sincronizar refugios y guardar capa y FID
+        id: cambios
+        shell: bash
+
         env:
           URL_SHEETDB: ${{ secrets.URL_SHEETDB }}
           CABECERA_AUTORIZACION_SHEETDB: ${{ secrets.CABECERA_AUTORIZACION_SHEETDB }}
           URL_WORKER_GEO: ${{ vars.URL_WORKER_GEO }}
           ORIGEN_VISOR: ${{ vars.ORIGEN_VISOR }}
           HOJA_SHEETDB: refugios_nuevos
-        run: python3 herramientas/sincronizacion/sincronizar.py
 
-      - name: Guardar nueva capa y FID en Git (solo si cambiaron)
-        id: cambios
-        shell: bash
         run: |
-          if git diff --quiet -- malaga_sevilla_4326.geojson herramientas/sincronizacion/registro_fid.json; then
-            echo 'geojson_modificado=no' >> "$GITHUB_OUTPUT"
-            echo 'No hay cambios de datos.'
-          else
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -- malaga_sevilla_4326.geojson herramientas/sincronizacion/registro_fid.json
-            git commit -m 'Sincronizar refugios aprobados por la Universidad'
-            git push origin HEAD:main
-            echo 'geojson_modificado=si' >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+
+          MAX_INTENTOS=3
+
+          CAPA="malaga_sevilla_4326.geojson"
+          REGISTRO="herramientas/sincronizacion/registro_fid.json"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Los push de código continúan publicando
+          # sin solicitar una nueva lectura de SheetDB.
+
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+
+            echo "Publicación por actualización del código."
+            echo "geojson_modificado=no" >> "$GITHUB_OUTPUT"
+            exit 0
+
           fi
+
+          for intento in $(seq 1 "$MAX_INTENTOS"); do
+
+            echo "======================================"
+            echo "Intento de sincronización $intento/$MAX_INTENTOS"
+            echo "======================================"
+
+            # En los reintentos se recupera la versión
+            # más reciente del repositorio remoto.
+
+            if [ "$intento" -gt 1 ]; then
+
+              echo "Actualizando la copia temporal de GitHub Actions."
+
+              git fetch origin main
+              git reset --hard origin/main
+
+              echo "Nueva versión utilizada:"
+              git log -1 --oneline
+
+              python3 herramientas/comprobar_entrega.py
+
+              python3 -m unittest discover \
+                -s herramientas/sincronizacion/pruebas \
+                -p 'test_*.py' -v
+
+            fi
+
+            BASE=$(git rev-parse HEAD)
+
+            echo "Commit de partida: $BASE"
+
+            # Leer SheetDB y reconstruir los datos.
+
+            python3 herramientas/sincronizacion/sincronizar.py
+
+            # Comprobar si la rama remota ha avanzado
+            # durante el procesamiento de los refugios.
+
+            git fetch origin main
+
+            REMOTO=$(git rev-parse origin/main)
+
+            if [ "$BASE" != "$REMOTO" ]; then
+
+              echo "El repositorio ha cambiado durante la sincronización."
+              echo "Versión inicial: $BASE"
+              echo "Versión remota: $REMOTO"
+
+              if [ "$intento" -lt "$MAX_INTENTOS" ]; then
+                sleep 5
+                continue
+              fi
+
+              echo "::error::La rama main sigue recibiendo cambios."
+              exit 1
+
+            fi
+
+            # Comprobar si existen cambios reales.
+
+            if git diff --quiet -- "$CAPA" "$REGISTRO"; then
+
+              echo "No existen cambios en los refugios."
+              echo "geojson_modificado=no" >> "$GITHUB_OUTPUT"
+
+              exit 0
+
+            fi
+
+            # Preparar los archivos actualizados.
+
+            git add -- "$CAPA" "$REGISTRO"
+
+            git commit -m "Sincronizar refugios aprobados por la Universidad"
+
+            # Intentar guardar los cambios.
+
+            if git push origin HEAD:main; then
+
+              echo "Sincronización completada correctamente."
+              echo "geojson_modificado=si" >> "$GITHUB_OUTPUT"
+
+              exit 0
+
+            fi
+
+            # Comprobar si el fallo se debe
+            # a una actualización concurrente.
+
+            git fetch origin main
+
+            REMOTO=$(git rev-parse origin/main)
+
+            if [ "$REMOTO" = "$(git rev-parse HEAD)" ]; then
+
+              echo "El commit ya está guardado en GitHub."
+              echo "geojson_modificado=si" >> "$GITHUB_OUTPUT"
+
+              exit 0
+
+            fi
+
+            if [ "$BASE" = "$REMOTO" ]; then
+
+              echo "::error::El push ha fallado sin cambios concurrentes."
+              echo "Revisar permisos y protección de la rama."
+
+              exit 1
+
+            fi
+
+            if [ "$intento" -lt "$MAX_INTENTOS" ]; then
+
+              echo "Se ha detectado una actualización concurrente."
+              echo "Se repetirá la sincronización en 5 segundos."
+
+              sleep 5
+
+            fi
+
+          done
+
+          echo "::error::No se ha podido completar la sincronización tras 3 intentos."
+
+          exit 1
 
       - name: Crear sitio estático para publicar
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.cambios.outputs.geojson_modificado == 'si'
