@@ -224,6 +224,37 @@ def descargar_solicitudes(direccion, autorizacion, hoja="refugios_nuevos", lecto
 
 
 def crear_validador_municipal(direccion_servicio, origen):
+
+        # Limpiar espacios accidentales en las variables
+    # de configuración de GitHub Actions.
+
+    direccion_servicio = (
+        direccion_servicio or ""
+    ).strip().rstrip("/")
+
+    origen = (
+        origen or ""
+    ).strip().rstrip("/")
+
+    # Comprobar espacios o caracteres de control
+    # que permanezcan dentro de la dirección.
+
+    if any(
+        caracter.isspace()
+        for caracter in direccion_servicio
+    ):
+        raise ErrorSincronizacion(
+            "URL_WORKER_GEO contiene espacios internos."
+        )
+
+    if any(
+        caracter.isspace()
+        for caracter in origen
+    ):
+        raise ErrorSincronizacion(
+            "ORIGEN_VISOR contiene espacios internos."
+        )
+    
     if not re.fullmatch(r"https://[^/]+(?:/[^?]*)?", direccion_servicio or "") or not origen.startswith("https://"):
         raise ErrorSincronizacion("Faltan URL_WORKER_GEO u ORIGEN_VISOR en Variables del repositorio.")
 
